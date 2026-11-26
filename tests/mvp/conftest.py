@@ -3,6 +3,7 @@ from io import BytesIO
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from test_payments_verifier import valid_fixture  # noqa: F401  (shared fixture)
 
 from echoloom.api import create_app
 from echoloom.config import Settings
