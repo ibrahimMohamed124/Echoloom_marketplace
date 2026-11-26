@@ -1,6 +1,6 @@
 # Echoloom Solana Decision Register
 
-**Review required.** Product-owner selections in HACKATHON_CONTRACT.md await Solana-developer review. Nothing in this register is approved.
+**Review required.** Product-owner selections in ../project/HACKATHON_CONTRACT.md await Solana-developer review. Nothing in this register is approved.
 
 | Decision | Proposed option | Alternatives | Reasoning | Status | Responsible developer |
 | --- | --- | --- | --- | --- | --- |
@@ -38,3 +38,21 @@
 ## Approval record
 
 Record reviewer, date and decision IDs after explicit review. Leave status Pending or Proposed until then.
+
+## Local implementation decisions (2026-11-25)
+
+These are technical choices made to produce the requested local prototype. They do not approve a product, production network, mint, price, payout policy, or deployment.
+
+| Technical choice | Implemented behavior | Decision status |
+| --- | --- | --- |
+| Bootstrap authentication | Build-time `ECHOOLOOM_BOOTSTRAP_AUTHORITY`, strict 32-byte nonzero validation, immutable generated program constant; first caller cannot select itself. | Implemented locally; production value pending |
+| Program ID | Anchor-generated local ID synchronized in code, config, and IDL. | Local only; deployment ID pending |
+| Purchase authority | Fixed 462-byte Backend Ed25519 authorization; transaction buyer separately signs token debit. | Implemented locally; signer custody approval pending |
+| Purchase data source | No purchase instruction args; all commercial terms parsed from the verified preceding Ed25519 instruction. | Implemented locally |
+| Recipient account slots | Three fixed writable accounts; active canonical classic-token ATA; inactive sentinel is buyer source. | Implemented and IDL-generated |
+| Pause invalidation | Both pause and resume increment config version. | Implemented locally |
+| PDA prefunding | System-owned zero-data PDA is rent-topped-up, allocated, and assigned with signed seeds. | Implemented locally |
+| CPI restriction | Runtime stack height must equal transaction-level height; separate local test wrapper validates rejection. | Implemented and tested locally |
+| Test status | Local validator run on 2026-11-26 passed all 6 integration tests, including the one-recipient payout, atomic rollback/retry after a frozen-recipient failure, and CPI rejection. | Local validation passed; production/release approval remains pending |
+
+All business decisions in the register remain Proposed/Pending until the product owner explicitly records approval. The latest 40-free-sentence Scene behavior remains unchanged.

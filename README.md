@@ -65,7 +65,7 @@ flowchart LR
   </tr>
 </table>
 
-<p><small>These are existing <strong>development-only placeholder illustrations</strong>, not evidence of public listing ownership or commercially cleared art. Some preview cards cannot be cast. Original licenses have not been verified; see <a href="docs/SAMPLE_ART_ASSETS.md">sample-art provenance and restrictions</a>.</small></p>
+<p><small>These are existing <strong>development-only placeholder illustrations</strong>, not evidence of public listing ownership or commercially cleared art. Some preview cards cannot be cast. Original licenses have not been verified; see <a href="docs/design/SAMPLE_ART_ASSETS.md">sample-art provenance and restrictions</a>.</small></p>
 
 ## What you can build today
 
@@ -234,12 +234,12 @@ The product vision includes **creator compensation for stories that use publishe
 | Creator/platform on-chain revenue splits | Proposed; not implemented |
 | Production job queue, operations and licensing review | Required before launch |
 
-The monetization split, token details and paid scene packs are **design proposals**, not implemented or deployed functionality. See the [integration contract](docs/HACKATHON_CONTRACT.md) for the decision history and current implementation boundary.
+The monetization split, token details and paid scene packs are **design proposals**, not implemented or deployed functionality. See the [integration contract](docs/project/HACKATHON_CONTRACT.md) for the decision history and current implementation boundary.
 
 ## Project background & responsible use
 
-This repository was developed for **Dev3pack 2026** and builds on pre-existing character-creation and two-actor rehearsal work in [Echoloom V2](https://github.com/Roxyh-code/Echoloom_V2). The [migration record](docs/MIGRATION.md) documents what predates the hackathon and what was built or changed afterward.
+This repository was developed for **Dev3pack 2026** and builds on pre-existing character-creation and two-actor rehearsal work in [Echoloom V2](https://github.com/Roxyh-code/Echoloom_V2). The [migration record](docs/project/MIGRATION.md) documents what predates the hackathon and what was built or changed afterward.
 
 **Local prototype only:** Authentication is not hardened for a public multi-user service. Use original characters or material you are licensed to distribute, and do not treat demo portraits as commercially reusable assets. The absence of a license file does not grant permission to redistribute third-party artwork or the repository's code.
 
-For questions, bug reports and suggested contributions, open a [GitHub issue](https://github.com/Roxyh-code/Echoloom_marketplace/issues) or a pull request. For more technical detail, see [live-model acceptance](docs/LIVE_MODEL_ACCEPTANCE.md), [UI documentation](docs/EDITORIAL_UI.md) and the [product demo notes](demo/README.md).
+For questions, bug reports and suggested contributions, open a [GitHub issue](https://github.com/Roxyh-code/Echoloom_marketplace/issues) or a pull request. For more technical detail, see [live-model acceptance](docs/project/LIVE_MODEL_ACCEPTANCE.md), [UI documentation](docs/design/EDITORIAL_UI.md) and the [product demo notes](demo/README.md).

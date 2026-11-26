@@ -17,7 +17,7 @@ USDC is proposed, pending cluster, exact mint and decimals. The latest contract 
 - scene_access.py enforces a server-side 40-generated-sentence preview for every non-demo scene and gates reads/exports past the cap. Checkout availability is false. SceneAccess, SceneTrialClaim, SceneUsage and Alembic 0008 retain older quota schema; current access code cannot grant paid access.
 - Alembic 0006 adds marketplace records; 0007 makes wallet fields optional and separates monetization from publishing; 0008 adds prior scene-access tables. There is no payment migration.
 - Scene/AI orchestration uses rehearsal services and LangGraph. SQLite/local-account assumptions are prototype limits, not a public payment concurrency design.
-- docs/HACKATHON_CONTRACT.md preserves history; its final 40-sentence rule supersedes older assumptions and says wallet verification, checkout, receipt verification and paid entitlements are not implemented.
+- docs/project/HACKATHON_CONTRACT.md preserves history; its final 40-sentence rule supersedes older assumptions and says wallet verification, checkout, receipt verification and paid entitlements are not implemented.
 
 No existing modules should be moved and no behavior should change for this proposal.
 

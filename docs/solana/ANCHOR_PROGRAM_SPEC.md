@@ -1,6 +1,43 @@
 # Echoloom Anchor Program Technical Specification
 
-**Status: Proposed technical design; pending product-owner and technical approval.** Specification only: no Rust/Anchor implementation, scaffold, deployment, or application behavior is included. Environment and references checked 2026-11-24.
+**Status: Implemented local prototype; validation incomplete; deployment and product decisions remain pending.** This document began as a proposal on 2026-11-24. The implementation status below and the actual generated IDL/README/handoff supersede any proposal details that conflict with the built program.
+
+## 0. Implementation status (2026-11-25)
+
+### Implemented
+
+- Isolated Anchor 1.1.2 workspace under `solana/`; program ID `EvA16sfyymuYQa7NffWUuZ4ehZvj2MVMGZAPeGdKMnct`.
+- Build-time immutable Bootstrap Authority; missing/invalid/default value fails compilation. Local keys are dedicated and ignored.
+- Prefund-tolerant Config and Receipt PDA allocation, fixed account layouts, classic SPL Token `TransferChecked`, permanent receipt, events, and scoped authority/config/pause instructions.
+- Canonical 462-byte authorization parsing, official Ed25519 SDK instruction layout checks, and top-level stack-height enforcement.
+- `purchase` has no arguments. It extracts signed terms from the prior Ed25519 instruction, avoiding duplicate transaction payload and frontend-controlled economic arguments.
+- Fixed three writable destination accounts. Active slots are validated classic-token ATAs. Inactive slots must reuse `buyer_source` as the canonical unused sentinel; this replaces the proposal’s optional-account approach after validating actual Anchor 1.1.2 client/runtime behavior.
+- Pause and resume increment `config_version`; outstanding authorizations are invalidated by either transition.
+- Generic payout lines supplied by the Backend Authorization Signer; checked positive amounts, sorted unique owners, no buyer payout, checked sum equal to gross. No 45/45/10 rule is encoded.
+- Separate local-only CPI wrapper under `tests/cpi_wrapper/`, not in the production Anchor workspace.
+- Generated IDL copied from the compiled program; cross-language serialization fixture and FastAPI handoff added.
+
+### Tested on local validator
+
+- Successful bootstrap initialization, unauthorized bootstrap rejection, and rent-exempt prefunded Config PDA initialization.
+- Config update and authority transitions; pause/resume version increments.
+- A one-recipient authorized payment and durable 287-byte receipt passed in an earlier run; the latest run has an unresolved recipient-account validation failure.
+- A three-recipient later-transfer failure reaches the frozen third destination and rolls back prior token changes and receipt creation. Retrying the same authorization after confirmed thaw remains unresolved.
+- Purchase through the separate CPI wrapper is rejected by stack-height enforcement.
+
+### Validation incomplete / not fully tested
+
+- Latest local validator run: 4 passing and 2 failing tests. The one-recipient purchase currently fails recipient token-account validation. The atomicity test confirms rollback but retrying the same still-valid authorization after the test ATAs report thawed still fails with `Account is frozen`. Both failures are unresolved; purchase behavior is not ready for approval.
+- Full malicious-input matrix (all Ed25519 malformed headers/offsets, every wrong authorization field, all token/account substitutions, config-version overflow, exact-expiry boundary, and every recipient count/failure position) has not completed.
+- Standalone CPI wrapper build and local deployment succeed; the CPI rejection integration assertion passes.
+- No production deployment, mint approval, FastAPI integration, or paid entitlement logic exists.
+
+### Pending decisions and limitations
+
+- Product, price, payment mint/network/genesis, production program ID, Bootstrap/Upgrade Authorities, Backend signer custody, finality, fee payer, creator wallet verification, creator eligibility, payout percentages/rounding, and paid entitlement remain owner decisions.
+- The 900-second authorization lifetime is implemented as a provisional technical limit, not product approval.
+- Backend Authorization Signer is trusted to choose correct business terms and exact payout lines. The program enforces authorization, account identity, bounds, and conservation only.
+- Existing free 40 generated sentences per non-demo Scene across all cast types remain unchanged.
 
 ## 1. Scope and repository constraints
 
@@ -83,11 +120,11 @@ flowchart TD
 
 ### initialize_marketplace
 
-**Proposed:** singleton config PDA, initialized once. Initializer signs and becomes config authority and rent payer. Arguments: payment mint, platform treasury owner, backend Ed25519 signer, pause authority and deployment-domain hash. Token program is the canonical classic SPL Token Program, not caller-selected. Read mint decimals from the Mint account at purchase time. Reject default authority keys and uninitialized/wrong-owner mint.
+**Implemented:** singleton config PDA, initialized once. `bootstrap_authority` is checked against the build-time constant, signs, and becomes initial config authority and rent payer. Instruction args contain treasury owner, backend signer, pause authority, and deployment-domain hash; mint is a typed account and Token Program is fixed classic SPL Token. Mint decimals are read from the on-chain Mint at purchase time. Default/overlapping signer roles and uninitialized/wrong-owner mint are rejected.
 
 | Account | Type | Signer | Writable | Validation | Purpose |
 | --- | --- | --- | --- | --- | --- |
-| initializer | Signer | Yes | Yes | Valid transaction signature, non-default | Config authority and payer |
+| bootstrap_authority | Signer | Yes | Yes | Equals immutable build-time Bootstrap Authority | Initial Config Authority and payer |
 | config | MarketplaceConfig PDA | No | Yes | marketplace_config seed, canonical bump, init-only, exact space | Singleton state |
 | payment_mint | typed Mint | No | No | Owner is classic Token Program; initialized | Initial accepted mint |
 | token_program | Program<Token> | No | No | Canonical classic Token ID | Fix token behavior |
@@ -95,7 +132,7 @@ flowchart TD
 
 Initializer is not stored separately: config authority is the bootstrap authority and config transitions are logged. Treasury wallet ownership must be verified by FastAPI/team bootstrap review; requiring treasury signer can exclude multisig/PDAs and is a pending policy. Canonical singleton PDA plus init prevents normal reinitialization; never use init-if-needed or a second config address.
 
-**Anchor 1.1.2 risk to test:** config PDA may be prefunded by an attacker, potentially making an older init path fail. Test this case before implementation/deployment. If it fails safely, choose a reviewed prefund-tolerant init path or separately approve a compatible framework update; do not improvise an alternate config.
+Config PDA prefunding was tested on Anchor 1.1.2. The initializer accepts only a system-owned, zero-data, non-executable PDA, tops it up to rent exemption, then allocates and assigns exact space with PDA seeds. Other owners, non-empty data, and executable targets fail.
 
 Failures: already initialized, wrong mint owner/state, wrong token program, default keys, bad PDA/space, account creation/rent failure, malformed args.
 
@@ -108,8 +145,8 @@ Do not use a general arbitrary config overwrite. Proposed narrow operations:
 - Rotate config/pause authority separately with current and proposed authorities both signing.
 - Mint and token program are immutable for MVP. A new mint requires separately reviewed migration/new deployment.
 - No payout ratio in config. Exact recipient lines come from signed authorization. Do not encode 45/45/10 universally.
-- config_version increments for treasury/signer/authority changes; checked arithmetic, no wrap. Pause state does not increment it.
-- pause_marketplace is a narrow emergency instruction requiring pause authority. resume_marketplace requires config authority (two-key resume is an optional technical decision). Pause blocks purchases only; no fund movement or receipt edits.
+- config_version increments for treasury/signer/authority changes and both pause and resume; checked arithmetic, no wrap. This invalidates signatures issued before an emergency pause, including after resume.
+- pause_marketplace requires Pause Authority. resume_marketplace requires Config Authority. Pause blocks purchases only; no fund movement or receipt edits.
 
 | Account | Type | Signer | Writable | Validation | Purpose |
 | --- | --- | --- | --- | --- | --- |
@@ -129,14 +166,14 @@ Per-instruction account requirements (operations remain separate):
 | rotate_authorized_signer | config_authority: Signer and stored authority; new_authorized_signer: Signer, non-default and distinct; config: writable canonical PDA. Both keys co-sign; checked version increment. |
 | rotate_config_authority | current_config_authority: Signer and stored authority; new_config_authority: Signer, non-default and distinct; config: writable canonical PDA. Both co-sign to prevent typo/hostile unilateral transfer. |
 | rotate_pause_authority | config_authority: Signer and stored authority; new_pause_authority: Signer, non-default and distinct; config: writable canonical PDA. Both co-sign. |
-| pause_marketplace | pause_authority: Signer and stored pause key; config: writable canonical PDA. Reject if already paused; no other mutable accounts. |
-| resume_marketplace | config_authority: Signer and stored authority; config: writable canonical PDA. Reject if not paused. Requiring pause-authority co-sign is a pending separation-of-duty option. |
+| pause_marketplace | pause_authority: Signer and stored pause key; config: writable canonical PDA; clock. Reject if already paused; checked config version increment. |
+| resume_marketplace | config_authority: Signer and stored authority; config: writable canonical PDA; clock. Reject if not paused; checked config version increment. |
 
 ### purchase (preferred instruction name)
 
 Prefer generic purchase over purchase_scene: chain records a paid product reference, not scene state. Product hash stays generic. No product, amount or revenue share is hardcoded.
 
-Signed authorization contains gross u64 and 1–3 unique, positive, raw-Pubkey-sorted recipient/amount entries, padded to three entries. Program checks authorization, config/version/domain, buyer, mint/token program, order/product hash, amounts/accounts and exact conservation. If a future approved product requires a platform share, enforce the configured platform owner at that time; requiring a positive platform line universally is pending product approval.
+Signed authorization contains gross u64 and 1–3 unique, positive, raw-Pubkey-sorted recipient/amount entries, padded to three entries. The actual `purchase` instruction takes no args; it parses the exact terms from the preceding Ed25519 message. This replaces the proposed duplicated instruction-argument copy so all terms have one source and the transaction stays within packet size. The program checks authorization, config/version/domain, buyer, mint/token program, order/product hash, amounts/accounts, and exact conservation. It does not enforce a business percentage or require a positive platform line.
 
 | Account | Type | Signer | Writable | Validation | Purpose |
 | --- | --- | --- | --- | --- | --- |
@@ -145,13 +182,13 @@ Signed authorization contains gross u64 and 1–3 unique, positive, raw-Pubkey-s
 | receipt | PurchaseReceipt PDA, init/payer buyer | No | Yes | purchase_receipt + order hash seeds, exact space | Replay barrier/audit |
 | mint | typed Mint | No | No | address=config mint, owner=classic token program | Checked transfer |
 | buyer_source | classic token account | No | Yes | configured mint and authority=buyer | Debit source |
-| recipient destination accounts | 1–3 classic token accounts | No | Yes | exact signed owner and mint; canonical ATA for owner+mint; canonical ordering | Receive funds |
+| recipient_0/1/2 | fixed classic-token ATA slots | No | Yes | active slots match signed owner/mint and canonical ATA; inactive slots reuse buyer_source | Receive funds |
 | token_program | Program<Token> | No | No | address=config and canonical ID | Transfer CPI |
 | system_program | Program<System> | No | No | canonical | Receipt allocation |
 | instructions_sysvar | unchecked/sysvar account | No | No | exact Instructions sysvar address | Inspect precompile |
 | clock | Clock sysvar | No | No | canonical | Expiry and timestamp |
 
-Do not use unbounded remaining accounts. Prefer fixed recipient slots and exact count in MVP; validate every slot. Unused slots must be canonical placeholders and not dereferenced. Duplicate owners are rejected on chain; backend aggregates before signing. Anchor 1.1.2 duplicate-account behavior must be tested.
+Do not use unbounded remaining accounts. The implementation uses three explicit writable slots. Active slots are manually validated as classic SPL token accounts and canonical ATAs. Inactive slots must equal the buyer source account as a canonical unused sentinel; they are not dereferenced. This avoids optional-account ambiguity and is reflected in the generated IDL. Duplicate owners are rejected on chain; backend aggregates before signing.
 
 Use one TransferChecked CPI per unique positive recipient; buyer signs source debit; no PDA/vault signer. Recipient token accounts must already exist. Client may prepend idempotent ATA creation, paid by buyer; transaction atomicity rolls back ATA creations if purchase fails. Insufficient funds is decided by Token CPI. Receipt init, all CPIs and event are one atomic transaction; any failure rolls all state/transfers back.
 
