@@ -2,6 +2,7 @@
 import { MobileCharacterStudio } from "./mobile-character-studio";
 import { MobileBottomNav } from "./mobile-bottom-nav";
 import { MobileAppFrame } from "./mobile-app-frame";
+import { PaymentsCheckout } from "./payments-checkout";
 import { countLines, nextPassageEnd, visibleLines, readState } from "./rehearsal-reading";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -401,6 +402,13 @@ export function RehearsalApp() {
     setAccessError("");
     void refreshSceneAccess(scene.id);
   }, [scene?.id, meteredScene]);
+
+  useEffect(() => {
+    try {
+      const prefix = "echoloom:payments:order:";
+      if (Object.keys(localStorage).some((key) => key.startsWith(prefix))) setPanel("unlock");
+    } catch { /* local storage may be unavailable */ }
+  }, []);
 
   function accept(s: Scene) {
     if (current.current?.id === s.id && current.current.revision > s.revision)
@@ -2246,10 +2254,17 @@ export function RehearsalApp() {
               <p>{tr("The 40-sentence free preview applies to every character combination, including private characters.",
                 "40 句免费上限适用于所有角色组合，包括私人角色。")}</p>
               <div className="rh-unlock-plan">
-                <strong>{tr("Connect a wallet to unlock more", "绑定钱包，解锁后续剧情")}</strong>
-                <small>{tr("Verified wallet connection and Solana checkout are not integrated yet. No paid credits can be issued in this build.",
-                  "钱包签名及 Solana 支付核验尚未接入，当前版本不能购买或发放付费额度。")}</small>
+                <strong>{tr("Unlock this story", "解锁本场故事")}</strong>
+                <small>{tr("Your wallet will sign the server-prepared transaction. Access is granted only after server verification.",
+                  "钱包将签署服务器准备的交易，服务器核验后才会授予访问权限。")}</small>
               </div>
+              <PaymentsCheckout
+                sceneId={scene?.id ?? ""}
+                language={lang === "en" ? "en" : "zh"}
+                open
+                checkoutAvailable={access?.wallet_checkout_available === true}
+                onPaid={(paidSceneId) => { void refreshSceneAccess(paidSceneId); }}
+              />
               <button className="rh-primary" onClick={() => setPanel(null)}>
                 {tr("Return to story", "返回故事")}
               </button>

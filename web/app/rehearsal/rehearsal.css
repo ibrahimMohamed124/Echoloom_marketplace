@@ -2252,6 +2252,16 @@
 .rh-unlock-plan { display: grid; gap: 6px; padding: 16px; border: 1px solid #554277; border-radius: 10px; background: #251d33; color: #eee3ff; }
 .rh-unlock-plan strong { font-size: 14px; }
 .rh-unlock-plan small { font-size: 12px; line-height: 1.6; color: #ccc0db; }
+.rh-payment-checkout { display: grid; gap: 10px; color: #eee3ff; }
+.rh-payment-checkout p { margin: 0; font-size: 13px; line-height: 1.55; }
+.rh-payment-checkout label { display: grid; gap: 6px; font-size: 13px; }
+.rh-payment-checkout select { min-height: 42px; padding: 8px 10px; border: 1px solid #67518c; border-radius: 8px; background: #191522; color: inherit; }
+.rh-payment-checkout dl { display: grid; gap: 7px; margin: 0; padding: 12px; border: 1px solid #554277; border-radius: 9px; overflow-wrap: anywhere; }
+.rh-payment-checkout dl div { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+.rh-payment-checkout dt { color: #ccc0db; }
+.rh-payment-checkout dd { margin: 0; text-align: right; }
+.rh-payment-checkout [role="alert"] { color: #ffb8bf; }
+.rh-payment-checkout .rh-primary { justify-self: stretch; }
 
 /* Initial portraits finish asynchronously; the saved character is usable now. */
 .mc-portrait-pending {

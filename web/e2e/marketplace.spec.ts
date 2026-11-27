@@ -532,7 +532,7 @@ test("Next line stops at 40 for private characters and opens wallet-unlock expla
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("heading", { name: "Your story is just beginning." })).toBeVisible();
   await expect(sheet).toContainText(/wallet/i);
-  await expect(sheet).toContainText("not integrated yet");
+  await expect(sheet).toContainText("Wallet checkout is unavailable for this story right now");
   await sheet.getByRole("button", { name: "Return to story" }).click();
 
   const backendScene = await (await page.request.get(backend + "/api/rehearsal/scenes/" + sid)).json();
