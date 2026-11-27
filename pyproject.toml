@@ -23,3 +23,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests/mvp"]
 pythonpath = ["src"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/make-source-archive.py" = ["N999"]

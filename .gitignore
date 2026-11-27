@@ -43,6 +43,11 @@ Thumbs.db
 /web/test-results/
 /web/*.tsbuildinfo
 
+# Solana local build/test artifacts (also ignored by solana/.gitignore)
+/solana/.local/
+/solana/.anchor/
+/solana/target/
+
 # Local backups (may contain secrets and databases)
 *-backup-*/
 *-backup-*.py
