@@ -96,6 +96,7 @@ def register_accounts(app, factory, locks, settings):
                 public_listing_get
                 or path.startswith("/api/account/")
                 or path == "/api/health"
+                or path == "/api/payments/reconcile"
                 or path.endswith("/google-calendar/callback")
             )
             if has_accounts and not exempt:

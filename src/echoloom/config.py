@@ -57,3 +57,29 @@ class Settings(BaseSettings):
     calendar_encryption_key: SecretStr = SecretStr("")
     companion_worker_enabled: bool = False
     allow_additional_accounts: bool = False
+
+    # Solana payments remain disabled until every network and signer setting
+    # is supplied. The defaults below describe the proposed Devnet policy;
+    # they do not identify a deployed program or mint.
+    payments_enabled: bool = False
+    payments_cluster: Literal["devnet"] = "devnet"
+    payments_rpc_url: str = "https://api.devnet.solana.com"
+    payments_expected_genesis_hash: str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
+    payments_program_id: str = ""
+    payments_mint: str = ""
+    payments_mint_decimals: int = Field(6, ge=6, le=6)
+    payments_token_program: str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+    payments_treasury_wallet: str = ""
+    payments_deployment_domain_hash: str = ""
+    payments_quote_price_minor: int = Field(1_000_000, ge=3, le=2**64 - 1)
+    payments_creator_a_percent: int = Field(45, ge=1, le=98)
+    payments_creator_b_percent: int = Field(45, ge=1, le=98)
+    payments_quote_ttl_seconds: int = Field(900, ge=60, le=900)
+    payments_submit_grace_seconds: int = Field(1800, ge=0, le=7200)
+    payments_finality: Literal["confirmed", "finalized"] = "finalized"
+    payments_product_identifier: str = "scene_sentences_40_v1"
+    payments_signer_key_version: str = "1"
+    payments_signer_private_key: SecretStr = SecretStr("")
+    payments_signer_key_path: Path | None = None
+    payments_reconciliation_token: SecretStr = SecretStr("")
+    payments_rpc_timeout_seconds: float = Field(8, ge=1, le=30)
