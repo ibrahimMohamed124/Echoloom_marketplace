@@ -1,8 +1,9 @@
-"""Marketplace listing logic: publishing and monetization are separate.
+"""Marketplace listing logic: publication and payment eligibility are separate.
 
 Publishing requires a server-authenticated local account owning the Character.
-It does NOT require a payout wallet or creator monetization approval. A future
-paid-scene service must check monetization eligibility independently.
+It does NOT require a payout wallet. If a verified payout wallet already
+exists, the new ListingRevision snapshots it; otherwise paid checkout must
+reject the listing until a verified wallet is snapshotted in a new revision.
 """
 
 from uuid import UUID
@@ -22,6 +23,7 @@ from .marketplace_schemas import (
     ListingPublicResponse,
     ListingPublishRequest,
 )
+from .payments.models import AccountWallet
 
 
 def _creator(
@@ -220,6 +222,13 @@ def publish_listing(
             raise HTTPException(status_code=409, detail="Character portrait is invalid.")
 
     creator = _creator(db, account_id, create=True)
+    payout_wallet = db.scalar(
+        select(AccountWallet.wallet).where(
+            AccountWallet.account_id == account_id,
+            AccountWallet.kind == "creator_payout",
+            AccountWallet.verified_at.is_not(None),
+        )
+    )
     public_data = body.public_payload()
     listing = db.scalar(
         select(CharacterListing).where(CharacterListing.character_id == character.id)
@@ -239,7 +248,7 @@ def publish_listing(
             and previous.profile_revision_id == profile.id
             and previous.portrait_id == character.current_image_id
             and previous.public_data == public_data
-            and previous.payout_wallet_address is None
+            and previous.payout_wallet_address == payout_wallet
             and previous.rights_basis == body.rights_basis
         ):
             # Identical retries do not create extra revisions.
@@ -251,7 +260,7 @@ def publish_listing(
                 character_id=character.id,
                 creator_id=creator.id,
                 status="published",
-                monetization_enabled=False,
+                monetization_enabled=bool(payout_wallet),
                 latest_revision=1,
             )
             db.add(listing)
@@ -270,7 +279,7 @@ def publish_listing(
                 .values(
                     latest_revision=next_revision,
                     status="published",
-                    monetization_enabled=False,
+                    monetization_enabled=bool(payout_wallet),
                     updated_at=now(),
                 )
             )
@@ -286,8 +295,9 @@ def publish_listing(
                 character_version=profile.version,
                 portrait_id=character.current_image_id,
                 public_data=public_data,
-                # Wallet activation is a separate explicit, signed operation.
-                payout_wallet_address=None,
+                # Only a wallet proven by the separate signed binding flow is
+                # snapshotted; historical ListingRevision rows stay immutable.
+                payout_wallet_address=payout_wallet,
                 rights_basis=body.rights_basis,
             )
         )

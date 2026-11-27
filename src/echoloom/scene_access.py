@@ -1,7 +1,7 @@
 """Unified prototype story allowance: first 40 generated/revealed sentences.
 
 All non-demo casts (private/private, mixed, public/public) use this rule.
-This file cannot grant paid access: only a future server-verified wallet
+This file cannot grant paid access: only a server-verified finalized payment
 receipt can enable generation and reveal beyond the free allowance.
 
 We meter GENERATED sentences across all versions and retries, not buttons.
@@ -13,13 +13,15 @@ for their initial free preview; wallet/auth is required for later paid use.
 from copy import deepcopy
 
 from fastapi import HTTPException
+from sqlalchemy import func, select
 
 from .rehearsal_domain import history, sentences
+from .scene_access_models import SceneEntitlement
 
 FREE_SENTENCE_LIMIT = 40
 UNLOCK_MESSAGE = (
     "The free story ends at 40 sentences. Connect a wallet and purchase "
-    "a verified unlock to continue. Wallet checkout is not available yet."
+    "a verified unlock to continue."
 )
 
 
@@ -34,7 +36,7 @@ def is_marketplace(doc):
 
 def ensure_access(db, row):
     """Compatibility hook; no browser/client can grant access here."""
-    return None
+    return
 
 
 def _legacy_used(doc):
@@ -60,14 +62,31 @@ def generated(doc):
     return _legacy_used(doc)
 
 
-def remaining(doc):
+def paid_allowance(db, scene_id):
+    if db is None:
+        return 0
+    return int(
+        db.scalar(
+            select(func.coalesce(func.sum(SceneEntitlement.sentence_count), 0)).where(
+                SceneEntitlement.scene_id == scene_id
+            )
+        )
+        or 0
+    )
+
+
+def sentence_limit(paid_sentences=0):
+    return FREE_SENTENCE_LIMIT + max(0, int(paid_sentences))
+
+
+def remaining(doc, paid_sentences=0):
     if not is_metered(doc):
         return None
-    return max(0, FREE_SENTENCE_LIMIT - generated(doc))
+    return max(0, sentence_limit(paid_sentences) - generated(doc))
 
 
-def check_generation(doc):
-    if is_metered(doc) and remaining(doc) == 0:
+def check_generation(doc, paid_sentences=0):
+    if is_metered(doc) and remaining(doc, paid_sentences) == 0:
         raise HTTPException(402, UNLOCK_MESSAGE)
 
 
@@ -81,22 +100,22 @@ def mark_generated(doc, block):
     doc["free_generated_sentences"] = previous + len(sentences(block["text"]))
 
 
-def check_read(doc, requested):
-    if is_metered(doc) and requested > FREE_SENTENCE_LIMIT:
+def check_read(doc, requested, paid_sentences=0):
+    if is_metered(doc) and requested > sentence_limit(paid_sentences):
         raise HTTPException(402, UNLOCK_MESSAGE)
 
 
 def reserve(db, row, root_operation_id):
-    check_generation(row.document)
+    check_generation(row.document, paid_allowance(db, row.id))
     return is_metered(row.document)
 
 
 def finish(db, row, job, produced=False):
     """Generation is now charged by persisted sentence count, not job count."""
-    return None
+    return
 
 
-def status(db, row):
+def status(db, row, *, wallet_checkout_available=False):
     doc = row.document
     if not is_metered(doc):
         return {
@@ -108,17 +127,26 @@ def status(db, row):
             "wallet_checkout_available": False,
         }
     used = generated(doc)
-    return {
+    paid = paid_allowance(db, row.id)
+    limit = sentence_limit(paid)
+    result = {
         "mode": "metered",
         "free_sentence_limit": FREE_SENTENCE_LIMIT,
         "generated_sentences": used,
         "free_sentences_remaining": max(0, FREE_SENTENCE_LIMIT - used),
-        "payment_required": used >= FREE_SENTENCE_LIMIT,
-        "wallet_checkout_available": False,
+        "payment_required": used >= limit,
+        "wallet_checkout_available": bool(wallet_checkout_available),
     }
+    if paid or wallet_checkout_available:
+        result.update(
+            paid_sentence_allowance=paid,
+            sentence_limit_total=limit,
+            sentences_remaining=max(0, limit - used),
+        )
+    return result
 
 
-def preview(doc):
+def preview(doc, paid_sentences=0):
     """Strip text beyond the free allowance from ALL Scene read DTOs.
 
     Do not trust hiding a Next line button: a raw Scene or old Job event
@@ -132,9 +160,10 @@ def preview(doc):
     if not is_metered(doc):
         return deepcopy(doc)
     d = deepcopy(doc)
+    limit = sentence_limit(paid_sentences)
     safe_nodes = {}
     for v in d.get("versions", {}).values():
-        available = FREE_SENTENCE_LIMIT
+        available = limit
         final = None
         completed_blocks = set()
         for original in history(doc, v["head"]):
@@ -170,14 +199,13 @@ def preview(doc):
             safe_nodes[node["id"]] = node
             final = node["id"]
         v["head"] = final
-        v["revealed"] = min(v.get("revealed", FREE_SENTENCE_LIMIT),
-                            FREE_SENTENCE_LIMIT)
+        v["revealed"] = min(v.get("revealed", limit), limit)
     d["nodes"] = safe_nodes
     # Source excerpt and saved-state metadata can contain unrevealed text.
     if d.get("source"):
         d["source"].pop("excerpt", None)
     if d.get("result"):
         result = d["result"]
-        if result.get("head") not in safe_nodes or generated(doc) > FREE_SENTENCE_LIMIT:
+        if result.get("head") not in safe_nodes or generated(doc) > limit:
             d["result"] = None
     return d

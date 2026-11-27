@@ -1,8 +1,8 @@
-"""Server-owned Marketplace Scene quotas. No browser-generated credit or payment flags."""
-from sqlalchemy import Boolean, ForeignKey, String
+"""Server-owned Marketplace Scene quotas and verified purchase grants."""
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .db import Base, now
+from .db import Base, now, uid
 
 
 class SceneAccess(Base):
@@ -50,4 +50,27 @@ class SceneUsage(Base):
     )
     category: Mapped[str] = mapped_column(String(16))  # opening | direction
     status: Mapped[str] = mapped_column(String(16))  # reserved | charged | refunded
+    created_at: Mapped[str] = mapped_column(String(40), default=now)
+
+
+class SceneEntitlement(Base):
+    """One durable, idempotent sentence grant for a finalized payment order."""
+
+    __tablename__ = "scene_entitlements"
+    __table_args__ = (
+        UniqueConstraint("order_id", name="uq_scene_entitlement_order"),
+        Index("ix_scene_entitlements_scene", "scene_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    order_id: Mapped[bytes] = mapped_column(
+        ForeignKey("payment_orders.id", ondelete="RESTRICT")
+    )
+    scene_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("rehearsal_scenes.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("user_accounts.id", ondelete="CASCADE"), index=True
+    )
+    sentence_count: Mapped[int] = mapped_column(Integer, default=40, server_default="40")
     created_at: Mapped[str] = mapped_column(String(40), default=now)

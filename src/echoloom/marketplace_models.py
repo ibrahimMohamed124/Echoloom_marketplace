@@ -5,7 +5,7 @@ not a verified Solana wallet. Monetization is a separate, opt-in capability
 which requires verified payout credentials before any paid scene is quoted.
 """
 
-from sqlalchemy import Boolean, ForeignKey, JSON, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, now, uid
@@ -16,7 +16,7 @@ class MarketplaceCreator(Base):
 
     `account_id` bridges existing Character.owner_id. Publishing must check
     local account ownership. A payout wallet can be attached ONLY through a
-    server-verified signature in a later monetization workflow; never accept
+    server-verified wallet challenge; never accept
     a wallet address from a listing publication request.
     """
 
@@ -72,9 +72,9 @@ class CharacterListing(Base):
 class ListingRevision(Base):
     """Immutable public data and optional payout snapshot for one revision.
 
-    A listing can be published without a wallet (snapshot = None). A later
-    monetization action must create a NEW revision containing the verified
-    payout wallet; existing historical revisions are never changed.
+    A listing can be published without a wallet (snapshot = None). A verified
+    wallet binding after publication creates a NEW revision with that payout
+    wallet; existing historical revisions are never changed.
     A service must construct public_data from an explicit allowlist.
     """
 
