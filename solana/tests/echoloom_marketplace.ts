@@ -1,10 +1,12 @@
 import * as anchor from "@anchor-lang/core";
 import { Program } from "@anchor-lang/core";
 import {
+  createAccount,
   createAssociatedTokenAccount,
   createMint,
   freezeAccount,
   getAccount,
+  getAssociatedTokenAddressSync,
   mintTo,
   thawAccount,
 } from "@solana/spl-token";
@@ -173,6 +175,8 @@ describe("Echoloom Marketplace local validator", () => {
   let config: PublicKey;
   let source: PublicKey;
   let buyerOwner: PublicKey;
+  // Updated by the rotation test; later tests need it to resume after a pause.
+  let configAdmin: Keypair = bootstrap;
 
   it("matches the shared 462-byte cross-language authorization vector", () => {
     const vector = JSON.parse(
@@ -396,6 +400,7 @@ describe("Echoloom Marketplace local validator", () => {
       })
       .signers([bootstrap, nextAdmin])
       .rpc();
+    configAdmin = nextAdmin;
     await fails(
       program.methods
         .updateMarketplaceConfig(Keypair.generate().publicKey)
@@ -821,5 +826,350 @@ describe("Echoloom Marketplace local validator", () => {
     expect(
       (await provider.connection.getTokenAccountBalance(source)).value.amount
     ).eq(before.value.amount);
+  });
+  describe("purchase rejects invalid authorizations, accounts and payouts", () => {
+    type Line = { owner: PublicKey; amount: number };
+    type Overrides = {
+      signer?: Keypair;
+      messageBuyer?: PublicKey;
+      messageMint?: PublicKey;
+      lines?: Line[];
+      destinations?: PublicKey[];
+      grossAmount?: number;
+      expiresIn?: number;
+      configVersion?: number;
+      paymentMint?: PublicKey;
+      buyerSource?: PublicKey;
+      omitEd25519?: boolean;
+      between?: TransactionInstruction[];
+      tamperSignedMessage?: boolean;
+    };
+    type Recipient = { owner: PublicKey; ata: PublicKey };
+    let recipients: Recipient[] = [];
+    let attacker: Recipient;
+    let otherMint: PublicKey;
+    let nonCanonical: PublicKey;
+
+    async function makeRecipient(owner: PublicKey): Promise<Recipient> {
+      const ata = await createAssociatedTokenAccount(
+        provider.connection,
+        provider.wallet.payer,
+        mint,
+        owner
+      );
+      return { owner, ata };
+    }
+
+    async function tokenAmount(account: PublicKey): Promise<bigint> {
+      const balance = await provider.connection.getTokenAccountBalance(account);
+      return BigInt(balance.value.amount);
+    }
+
+    async function buildPurchase(o: Overrides = {}) {
+      const state = await program.account.marketplaceConfig.fetch(config);
+      const lines: Line[] = o.lines ?? [
+        { owner: recipients[0].owner, amount: 1_000_000 },
+      ];
+      const gross =
+        o.grossAmount ?? lines.reduce((sum, line) => sum + line.amount, 0);
+      const orderReferenceHash = orderHash(randomBytes(16));
+      const [receipt] = PublicKey.findProgramAddressSync(
+        [Buffer.from("purchase_receipt"), orderReferenceHash],
+        program.programId
+      );
+      const now = Math.floor(Date.now() / 1000);
+      const message = signedBytes({
+        deploymentDomainHash,
+        config,
+        buyer: o.messageBuyer ?? buyer.publicKey,
+        mint: o.messageMint ?? mint,
+        orderReferenceHash,
+        productHash: sha256(Buffer.from("negative-case-product")),
+        grossAmount: new anchor.BN(gross),
+        recipientCount: lines.length,
+        recipients: lines.map((line) => ({
+          owner: line.owner,
+          amount: new anchor.BN(line.amount),
+        })),
+        configVersion: o.configVersion ?? state.configVersion,
+        expiresAtUnix: new anchor.BN(now + (o.expiresIn ?? 300)),
+        nonce: randomBytes(32),
+        programId: program.programId,
+      });
+      const signer = o.signer ?? backendSigner;
+      const signature = nacl.sign.detached(message, signer.secretKey);
+      const embedded = o.tamperSignedMessage
+        ? Buffer.concat([
+            message.subarray(0, message.length - 1),
+            Buffer.from([message[message.length - 1] ^ 1]),
+          ])
+        : message;
+      const ed25519 = Ed25519Program.createInstructionWithPublicKey({
+        publicKey: signer.publicKey.toBytes(),
+        message: embedded,
+        signature,
+      });
+      const destinations = [
+        ...(o.destinations ??
+          lines.map((line) => getAssociatedTokenAddressSync(mint, line.owner))),
+      ];
+      while (destinations.length < 3) {
+        destinations.push(source);
+      }
+      const purchase = await program.methods
+        .purchase()
+        .accountsPartial({
+          buyer: buyer.publicKey,
+          config,
+          receipt,
+          paymentMint: o.paymentMint ?? mint,
+          buyerSource: o.buyerSource ?? source,
+          recipient0: destinations[0],
+          recipient1: destinations[1],
+          recipient2: destinations[2],
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          instructionsSysvar: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+          clock: anchor.web3.SYSVAR_CLOCK_PUBKEY,
+        })
+        .instruction();
+      const instructions: TransactionInstruction[] = [];
+      if (!o.omitEd25519) {
+        instructions.push(ed25519);
+      }
+      instructions.push(...(o.between ?? []), purchase);
+      return { transaction: new Transaction().add(...instructions), receipt };
+    }
+
+    // A rejected purchase must leave no receipt and no token movement.
+    async function expectRejected(o: Overrides, pattern?: RegExp) {
+      const beforeBuyer = await tokenAmount(source);
+      const beforeRecipient = await tokenAmount(recipients[0].ata);
+      const { transaction, receipt } = await buildPurchase(o);
+      await fails(
+        sendBuyerTx(provider.connection, transaction, buyer),
+        pattern,
+        provider.connection
+      );
+      expect(await provider.connection.getAccountInfo(receipt)).eq(null);
+      expect(await tokenAmount(source)).eq(beforeBuyer);
+      expect(await tokenAmount(recipients[0].ata)).eq(beforeRecipient);
+    }
+
+    before(async () => {
+      const owners = [
+        Keypair.generate().publicKey,
+        Keypair.generate().publicKey,
+        Keypair.generate().publicKey,
+      ].sort((a, b) => Buffer.compare(a.toBuffer(), b.toBuffer()));
+      recipients = [];
+      for (const owner of owners) {
+        recipients.push(await makeRecipient(owner));
+      }
+      attacker = await makeRecipient(Keypair.generate().publicKey);
+      otherMint = await createMint(
+        provider.connection,
+        provider.wallet.payer,
+        mintAuthority.publicKey,
+        null,
+        6
+      );
+      // A second token account of the first recipient that is not its ATA.
+      nonCanonical = await createAccount(
+        provider.connection,
+        provider.wallet.payer,
+        mint,
+        recipients[0].owner,
+        Keypair.generate()
+      );
+    });
+
+    it("rejects an authorization signed by a key other than the configured signer", async () => {
+      await expectRejected(
+        { signer: Keypair.generate() },
+        /InvalidAuthorizationSigner/
+      );
+    });
+
+    it("rejects a purchase with no Ed25519 instruction before it", async () => {
+      await expectRejected(
+        { omitEd25519: true },
+        /InvalidAuthorizationInstruction/
+      );
+    });
+
+    it("rejects an Ed25519 instruction that is not immediately before purchase", async () => {
+      const filler = SystemProgram.transfer({
+        fromPubkey: buyer.publicKey,
+        toPubkey: provider.wallet.publicKey,
+        lamports: 1,
+      });
+      await expectRejected(
+        { between: [filler] },
+        /InvalidAuthorizationInstruction/
+      );
+    });
+
+    it("rejects a message that differs from the one the signer signed", async () => {
+      await expectRejected({ tamperSignedMessage: true });
+    });
+
+    it("rejects an expired authorization", async () => {
+      await expectRejected({ expiresIn: -120 }, /ExpiredAuthorization/);
+    });
+
+    it("rejects an authorization valid for longer than the 1800 second cap", async () => {
+      await expectRejected(
+        { expiresIn: 3600 },
+        /AuthorizationLifetimeExceeded/
+      );
+    });
+
+    it("accepts an authorization valid for 25 minutes", async () => {
+      const amount = 500_000;
+      const beforeBuyer = await tokenAmount(source);
+      const beforeRecipient = await tokenAmount(recipients[0].ata);
+      const { transaction, receipt } = await buildPurchase({
+        lines: [{ owner: recipients[0].owner, amount }],
+        expiresIn: 1500,
+      });
+      await sendBuyerTx(provider.connection, transaction, buyer);
+      expect((await provider.connection.getAccountInfo(receipt))?.data.length).eq(
+        287
+      );
+      expect(await tokenAmount(source)).eq(beforeBuyer - BigInt(amount));
+      expect(await tokenAmount(recipients[0].ata)).eq(
+        beforeRecipient + BigInt(amount)
+      );
+    });
+
+    it("rejects a purchase whose signed buyer differs from the transaction buyer", async () => {
+      await expectRejected(
+        { messageBuyer: Keypair.generate().publicKey },
+        /InvalidBuyer\b/
+      );
+    });
+
+    it("rejects a buyer source token account the buyer does not own", async () => {
+      await expectRejected(
+        { buyerSource: recipients[1].ata },
+        /InvalidBuyerTokenAccount/
+      );
+    });
+
+    it("rejects a signed mint that differs from the configured mint", async () => {
+      await expectRejected(
+        { messageMint: otherMint },
+        /InvalidMint/
+      );
+    });
+
+    it("rejects a payment mint account that differs from the configured mint", async () => {
+      await expectRejected(
+        { paymentMint: otherMint },
+        /ConstraintAddress|address constraint/i
+      );
+    });
+
+    it("rejects recipients that are not sorted by public key bytes", async () => {
+      await expectRejected(
+        {
+          lines: [
+            { owner: recipients[1].owner, amount: 400_000 },
+            { owner: recipients[0].owner, amount: 600_000 },
+          ],
+        },
+        /UnsortedRecipients/
+      );
+    });
+
+    it("rejects duplicate recipients", async () => {
+      await expectRejected(
+        {
+          lines: [
+            { owner: recipients[0].owner, amount: 400_000 },
+            { owner: recipients[0].owner, amount: 600_000 },
+          ],
+        },
+        /DuplicateRecipient/
+      );
+    });
+
+    it("rejects the buyer as a payout recipient", async () => {
+      await expectRejected(
+        {
+          lines: [{ owner: buyer.publicKey, amount: 1_000_000 }],
+          destinations: [source],
+        },
+        /BuyerCannotReceivePayout/
+      );
+    });
+
+    it("rejects payouts that do not add up to the signed gross amount", async () => {
+      await expectRejected(
+        {
+          lines: [{ owner: recipients[0].owner, amount: 1_000_000 }],
+          grossAmount: 1_000_001,
+        },
+        /InvalidTotalAmount/
+      );
+    });
+
+    it("rejects a recipient token account owned by someone else", async () => {
+      await expectRejected(
+        { destinations: [attacker.ata] },
+        /InvalidRecipientAccount/
+      );
+    });
+
+    it("rejects a non-canonical token account of the right recipient", async () => {
+      await expectRejected(
+        { destinations: [nonCanonical] },
+        /InvalidRecipientAccount/
+      );
+    });
+
+    it("rejects an unused recipient slot that is not the buyer source sentinel", async () => {
+      await expectRejected(
+        { destinations: [recipients[0].ata, recipients[1].ata] },
+        /InvalidRecipientAccount/
+      );
+    });
+
+    it("rejects purchases while the marketplace is paused", async () => {
+      await program.methods
+        .pauseMarketplace()
+        .accountsPartial({ pauseAuthority: pauseSigner.publicKey, config })
+        .signers([pauseSigner])
+        .rpc();
+      try {
+        await expectRejected({}, /MarketplacePaused/);
+      } finally {
+        await program.methods
+          .resumeMarketplace()
+          .accountsPartial({ configAuthority: configAdmin.publicKey, config })
+          .signers([configAdmin])
+          .rpc();
+      }
+    });
+
+    it("rejects an authorization signed for a config version that pause/resume replaced", async () => {
+      const staleVersion = (await program.account.marketplaceConfig.fetch(config))
+        .configVersion;
+      await program.methods
+        .pauseMarketplace()
+        .accountsPartial({ pauseAuthority: pauseSigner.publicKey, config })
+        .signers([pauseSigner])
+        .rpc();
+      await program.methods
+        .resumeMarketplace()
+        .accountsPartial({ configAuthority: configAdmin.publicKey, config })
+        .signers([configAdmin])
+        .rpc();
+      await expectRejected(
+        { configVersion: staleVersion },
+        /InvalidAuthorization\b/
+      );
+    });
   });
 });

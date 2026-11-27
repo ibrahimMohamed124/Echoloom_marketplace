@@ -6,7 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-echoloom_marketplace = "EvA16sfyymuYQa7NffWUuZ4ehZvj2MVMGZAPeGdKMnct"
+echoloom_marketplace = "2GKAJH8MWn8qZXB966AGDmbmZztKy5wjRVzLpPuQLjeu"
 
 [provider]
 cluster = "localnet"

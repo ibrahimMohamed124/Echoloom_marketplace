@@ -19,7 +19,7 @@ jobs:
       - name: Check Alembic migrations
         run: python -m alembic upgrade head
       - name: Test migrated character and rehearsal functionality
-        run: python -m pytest -q tests/mvp/test_creator.py tests/mvp/test_rehearsal.py tests/mvp/test_rehearsal_format.py tests/mvp/test_rehearsal_attribution.py tests/mvp/test_rehearsal_quality.py tests/mvp/test_checkpoint_recovery.py tests/mvp/test_migrations.py tests/mvp/test_providers.py tests/mvp/test_marketplace.py tests/mvp/test_marketplace_scene.py tests/mvp/test_scene_access.py tests/mvp/test_marketplace_live_smoke.py
+        run: python -m pytest -q tests/mvp
 
   frontend:
     runs-on: ubuntu-latest
@@ -36,6 +36,85 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+
+  solana:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: solana
+    steps:
+      - uses: actions/checkout@v4
+
+      # The checked-in file is the Rust version source of truth; install its
+      # exact channel and components rather than using the runner's default.
+      - name: Install pinned Rust toolchain
+        run: |
+          TOOLCHAIN_VERSION="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$TOOLCHAIN_VERSION"
+          rustup toolchain install "$TOOLCHAIN_VERSION" --profile minimal --component rustfmt --component clippy
+
+      # Pin rust-cache by commit; it caches Cargo registry/git data and target.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: solana -> solana/target
+
+      - name: Install Solana CLI 3.1.10
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/v3.1.10/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          solana --version | grep -F 'solana-cli 3.1.10 '
+
+      # Anchor's official v1.1.2 release notes document this repository and
+      # tag. Pin AVM's source to the peeled v1.1.2 tag commit for reproducible
+      # installation; no cryptographic tag-signature verification is claimed.
+      - name: Install Anchor CLI 1.1.2
+        run: |
+          cargo install --git https://github.com/otter-sec/anchor --rev 24035e2b0035c87e321acc1c05f97793829a87f1 avm --locked
+          avm install 1.1.2
+          avm use 1.1.2
+          anchor --version | grep -Fx 'anchor-cli 1.1.2'
+
+      # setup-node pins Node 22 and caches npm downloads by package-lock.json.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: solana/package-lock.json
+      - run: npm ci
+
+      - name: Export throwaway build authority
+        run: |
+          umask 077
+          AUTHORITY_KEY_PATH="$RUNNER_TEMP/echoloom-bootstrap-authority.json"
+          solana-keygen new --no-bip39-passphrase --silent -o "$AUTHORITY_KEY_PATH" >/dev/null
+          echo "ECHOOLOOM_BOOTSTRAP_AUTHORITY=$(solana-keygen pubkey "$AUTHORITY_KEY_PATH")" >> "$GITHUB_ENV"
+
+      # A clean runner has no program keypair matching the checked-in local
+      # ID. Sync only the ephemeral checkout before tests; the shipped files
+      # and reviewed local ID remain untouched.
+      - name: Synchronize ephemeral local program ID
+        run: |
+          anchor build
+          anchor keys sync
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Run Rust clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Run Rust tests
+        run: cargo test
+      - name: Run local validator suite
+        run: ./scripts/test-localnet.sh
+
+      # The validator script creates disposable keypairs and ledger state in
+      # .local/. Anchor also creates a deploy key under target/; remove all
+      # private key files before rust-cache's post-job save, including failures.
+      - name: Remove temporary Solana keys and validator state
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/echoloom-bootstrap-authority.json"
+          rm -f target/deploy/echoloom_marketplace-keypair.json
+          rm -rf .local
 
   mobile-e2e:
     runs-on: ubuntu-latest
@@ -62,7 +141,14 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Test Marketplace, characters, and rehearsal mobile flows
         working-directory: web
-        run: npx playwright test e2e/marketplace.spec.ts e2e/editorial-ui.spec.ts e2e/mobile-characters.spec.ts e2e/rehearsal.spec.ts e2e/rehearsal-typography.spec.ts e2e/shared-mobile-frame.spec.ts --reporter=line
+        run: |
+          PAYMENT_SPECS=()
+          for spec in e2e/*payment*.spec.ts; do
+            if [[ -f "$spec" ]]; then
+              PAYMENT_SPECS+=("$spec")
+            fi
+          done
+          npx playwright test e2e/marketplace.spec.ts e2e/editorial-ui.spec.ts e2e/mobile-characters.spec.ts e2e/rehearsal.spec.ts e2e/rehearsal-typography.spec.ts e2e/shared-mobile-frame.spec.ts "${PAYMENT_SPECS[@]}" --reporter=line
 
       - name: Upload one-off character demo video
         if: always()
