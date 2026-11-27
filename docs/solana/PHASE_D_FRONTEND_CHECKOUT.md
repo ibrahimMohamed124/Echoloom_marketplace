@@ -50,3 +50,22 @@ The Playwright spec uses a Wallet Standard stub to exercise the application
 flow, instruction order, persistence, submit retry, and server-status gating.
 It does not prove compatibility with real Phantom or Solflare builds. Real
 wallet testing on Devnet remains a manual follow-up outside Phase D.
+
+## Known transitive advisories
+
+`npm audit` reports four moderate advisories, all transitive through
+`@solana/web3.js@1.98.4` → `jayson@4.3.0`:
+
+- `stream-json` (three advisories): `GHSA-528h-pc64-c93x`,
+  `GHSA-hqr4-qq8f-hg3x`, and `GHSA-mjw6-4jj6-33hc`.
+- `uuid` (one advisory): `GHSA-w5hq-g745-h8pq`.
+
+The affected `stream-json` package is not imported by Jayson's browser client:
+inspection of `node_modules/jayson/lib/client/browser` found no `stream-json`
+or `StreamValues` reference, and after a successful `npm run build`,
+`grep -rlq StreamValues .next/static` found no match (exit status 1). The `uuid` advisory
+concerns versions 3, 5, and 6; Jayson’s browser client imports `require('uuid').v4`.
+
+`npm audit fix --force` was not run because npm reports that its available fix
+forces the breaking `@solana/web3.js` major upgrade to 3.2.1. Follow up by
+evaluating `@solana/kit` after the hackathon. No npm overrides were added.
