@@ -53,3 +53,4 @@ Thumbs.db
 *-backup-*.py
 .venv-memory/
 .idea/
+/test-results/
