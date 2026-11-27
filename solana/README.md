@@ -12,6 +12,7 @@ For a local development build, run the helper from this `solana/` directory. It 
 
 ```bash
 ./scripts/build-local.sh
+export ECHOOLOOM_BOOTSTRAP_AUTHORITY="$(solana-keygen pubkey .local/bootstrap-authority.json)"
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 ```
@@ -35,7 +36,13 @@ The script creates ignored keys in `.local/` with owner-only permissions, builds
 
 The local payment mint is created by the suite with six decimals. It is a mock classic SPL Token mint; Token-2022 is rejected. No USDC mint or public cluster is configured.
 
-The integration suite covers the shared authorization vector, prefunded bootstrap initialization, authority rotation and pause/resume, one-recipient payout with unused recipient slots, atomic rollback after a later payout fails, retry after unfreezing, and rejection of CPI invocation. The rollback test reissues a fresh authorization for the same order after the failed transaction; the failed transaction must leave balances unchanged and the receipt PDA uncreated. The archived validator log shows a successful one-recipient purchase; its `Unauthorized` results and frozen-token `0x11` result are negative test cases, not evidence of unexpected on-chain failures. The log is historical, however, and does not prove the updated retry case passes. Run `./scripts/test-localnet.sh` in the pinned toolchain environment before treating the program as verified or release-ready.
+The owner-supplied local validator result reports **26 passing TypeScript tests, 0 failing**, including the second block `purchase rejects invalid authorizations, accounts and payouts`. That block checks wrong or missing signers, non-adjacent or tampered Ed25519 instructions, expired or over-long authorization, paused marketplace, stale config version, wrong buyer or mint, unsorted/duplicate/buyer recipients, total mismatch, substituted recipient accounts, and a purchase accepted at a 1500-second lifetime. The suite also covers the shared authorization vector, prefunded bootstrap initialization, authority rotation and pause/resume, one-recipient payout, atomic rollback after a later payout fails, retry after unfreezing, and CPI rejection. The current Rust test run passed **4 tests and 0 failed**; this comprises the three explicit Rust `#[test]` functions plus Anchor's generated `test_id`. The TypeScript suite uses only the local validator; no Devnet/Mainnet deployment is configured.
+
+The CI workflow defines the Solana checks, but no GitHub-hosted run has been independently verified for the current uncommitted worktree.
+
+## TypeScript module mode
+
+`package.json` intentionally does not set `"type": "module"`. With Node 24, `ts-mocha` ran the suite but Node emitted `MODULE_TYPELESS_PACKAGE_JSON` and reparsed the test file as ESM. The TypeScript test configuration emits CommonJS; package-wide ESM mode may change module interpretation, so keep the current setting unless compatibility is verified without changing that compiler configuration.
 
 ## Accounts and authorization
 
@@ -50,6 +57,13 @@ The integration suite covers the shared authorization vector, prefunded bootstra
 
 See [`../docs/solana/FASTAPI_SOLANA_IMPLEMENTATION_HANDOFF.md`](../docs/solana/FASTAPI_SOLANA_IMPLEMENTATION_HANDOFF.md) for the full instruction, serialization, RPC verification, and future FastAPI contract.
 
+## Design limits to know before integrating
+
+- **Treasury is informational.** `platform_treasury_owner` is stored and can be updated, but `purchase` does not require the treasury to be a recipient. Recipients and amounts come only from the backend-signed authorization. Enforcing "treasury must receive a positive line" would be one extra check in `validate_payouts`; it is deliberately not added until the product owner confirms that the platform is paid in every purchase.
+- **The buyer cannot be a recipient** (`BuyerCannotReceivePayout`, and the buyer's source account is rejected as an active destination), because inactive recipient slots use the buyer source account as the sentinel. A creator or the platform wallet therefore cannot buy a paid scene with the same wallet that appears in its payout lines. Use separate demo wallets for buying.
+- **Transaction size is tight.** A legacy transaction with the Ed25519 instruction, `purchase` and three distinct recipients is about 1152 bytes (about 1204 with compute-budget instructions) against the 1232-byte limit. Creating one missing recipient ATA in the same legacy transaction already reaches about 1226 bytes; three missing ATAs reach about 1310. Create missing ATAs in a separate earlier transaction, or use a versioned transaction with an address lookup table.
+- **Mint and domain are immutable.** The payment mint cannot be changed after `initialize_marketplace` and there is no close instruction, so a wrong mint requires a new program ID.
+
 ## Configuration and authority roles
 
 Bootstrap Authority is a build-time constant and becomes the initial Config Authority. Pause Authority and Backend Authorization Signer must be distinct from one another and from the bootstrap key. Program Upgrade Authority is configured by the local validator deployment tooling and is not stored in MarketplaceConfig. Local test keypairs are never deployment keys.
@@ -58,10 +72,29 @@ The accepted mint, classic Token Program, and deployment domain hash are immutab
 
 ## Deployment boundary and pending decisions
 
-Do not deploy this program. The exact production program ID, Bootstrap Authority, Upgrade Authority governance, network/genesis, payment mint, finality policy, product, price, payout policy, and signer custody remain owner decisions. The 900-second authorization lifetime is provisional. The backend signer is trusted to choose commercial terms and exact payout splits; the program checks signatures, bounds, recipient account identity, and conservation only.
+Do not deploy this program. The exact production program ID, Bootstrap Authority, Upgrade Authority governance, network/genesis, payment mint, finality policy, product, price, payout policy, and signer custody remain owner decisions. The authorization lifetime cap is 1800 seconds and provisional: the program checks `expires_at - now <= cap` at execution time, so it must exceed the 15-minute (900 s) Quote window plus backend/cluster clock skew. The backend signer is trusted to choose commercial terms and exact payout splits; the program checks signatures, bounds, recipient account identity, and conservation only.
 
 No FastAPI/Next.js integration is included. The existing 40 free generated sentences per non-demo Scene across all cast types remains unchanged until a separate paid product and entitlement policy are approved.
 
 ## Sharing the source
 
-Never include `.local/`, `.anchor/`, `target/`, or `node_modules/` in a source archive. `.local/` contains private test keypairs and validator state; the scripts recreate it when absent. These keys are for disposable local testing only and must never be reused for Devnet or Mainnet.
+For source archives, exclude these path components at every depth:
+
+```text
+.git/ and **/.git/
+.local/ and **/.local/
+.anchor/ and **/.anchor/
+target/ and **/target/
+node_modules/ and **/node_modules/
+.venv/, venv/, __pycache__/, .pytest_cache/, .next/
+```
+
+Also exclude `.env` and `.env.*` files except `.env.example`, local databases, logs, and private key material. Preserve public fixtures such as `fixtures/authorization-v1.json` and the generated public IDL. `.local/` contains private test keypairs and validator state; the scripts recreate it when absent. These keys are for disposable local testing only and must never be reused for Devnet or Mainnet.
+
+From the repository root, create a ZIP from the current tracked and untracked non-ignored source files with:
+
+```bash
+python3 scripts/make-source-archive.py /tmp/Echoloom_marketplace-source.zip
+```
+
+The script refuses to overwrite an existing archive or create one inside the repository. It excludes the generated directories and local/private artifacts listed above while keeping `.env.example` and public fixtures.

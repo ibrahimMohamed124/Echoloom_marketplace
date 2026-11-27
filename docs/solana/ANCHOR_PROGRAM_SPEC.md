@@ -6,7 +6,7 @@
 
 ### Implemented
 
-- Isolated Anchor 1.1.2 workspace under `solana/`; program ID `EvA16sfyymuYQa7NffWUuZ4ehZvj2MVMGZAPeGdKMnct`.
+- Isolated Anchor 1.1.2 workspace under `solana/`; checked-in local program ID `2GKAJH8MWn8qZXB966AGDmbmZztKy5wjRVzLpPuQLjeu`. A fresh local `anchor keys sync` may generate a different ID per machine; keep `declare_id!`, `Anchor.toml`, IDL, and local client settings synchronized. This is not a deployment ID.
 - Build-time immutable Bootstrap Authority; missing/invalid/default value fails compilation. Local keys are dedicated and ignored.
 - Prefund-tolerant Config and Receipt PDA allocation, fixed account layouts, classic SPL Token `TransferChecked`, permanent receipt, events, and scoped authority/config/pause instructions.
 - Canonical 462-byte authorization parsing, official Ed25519 SDK instruction layout checks, and top-level stack-height enforcement.
@@ -35,7 +35,7 @@
 ### Pending decisions and limitations
 
 - Product, price, payment mint/network/genesis, production program ID, Bootstrap/Upgrade Authorities, Backend signer custody, finality, fee payer, creator wallet verification, creator eligibility, payout percentages/rounding, and paid entitlement remain owner decisions.
-- The 900-second authorization lifetime is implemented as a provisional technical limit, not product approval.
+- The 1800-second authorization lifetime cap (raised from 900 on 2026-11-26 so a 15-minute Quote leaves room for clock skew) is implemented as a provisional technical limit, not product approval.
 - Backend Authorization Signer is trusted to choose correct business terms and exact payout lines. The program enforces authorization, account identity, bounds, and conservation only.
 - Existing free 40 generated sentences per non-demo Scene across all cast types remain unchanged.
 
@@ -339,7 +339,7 @@ Count: domain32 + version1 + eight 32-byte fields (cluster/config/program/order/
 
 Deployment domain hash is configured at initialization; it is not proof of actual cluster because a program cannot read genesis hash from its instruction context. Use distinct program IDs per environment and FastAPI independently verifies RPC cluster/genesis. A signed message includes the actual program ID and config PDA to prevent cross-program replay.
 
-Nonce generated once and persisted with order, signer key version and message hash. PDA prevents order replay even with a newly signed nonce. Expiry max TTL of 900 seconds is a **Proposed technical parameter requiring approval**; use strict Clock check and short quote policy. Key rotation increments config_version and invalidates outstanding signatures. A database-side nonce revocation does not revoke an already signed message on chain. Therefore a replacement authorization for the same order must preserve identical economic terms and reference; any changed quote must use a new order reference and wait for the old authorization to expire or use a separately approved on-chain revocation design.
+Nonce generated once and persisted with order, signer key version and message hash. PDA prevents order replay even with a newly signed nonce. Expiry max TTL of 1800 seconds (raised from 900 on 2026-11-26; the check is `expires_at - now <= 1800` at execution time, so a 900-second Quote window would otherwise leave no clock-skew margin) is a **Proposed technical parameter requiring approval**; use strict Clock check and short quote policy. Key rotation increments config_version and invalidates outstanding signatures. A database-side nonce revocation does not revoke an already signed message on chain. Therefore a replacement authorization for the same order must preserve identical economic terms and reference; any changed quote must use a new order reference and wait for the old authorization to expire or use a separately approved on-chain revocation design.
 
 ## 7. SPL Token CPI and revenue distribution
 
@@ -465,7 +465,7 @@ If chain finalizes but DB update fails, retain finalized_unprocessed and retry i
 
 ## 11. Testing, deployment, versions and references
 
-Testing plan (no tests run):
+The following was the original test plan. The Anchor program and local tests now exist; current local results are summarized below, while application and E2E coverage remains planned:
 
 - **A. Configuration / Anchor:** successful init; second init; invalid mint owner/state; invalid token program; default keys; unauthorized config updates; treasury change; unauthorized/successful signer and role rotations; pause/resume authorization/state; config version overflow; prefunded PDA behavior under Anchor 1.1.2.
 - **B. Authorization / Anchor:** valid authorization; bad signature; wrong signer/buyer/amount/mint/token program/recipient/program ID/config PDA/deployment domain; expired and overlong TTL; reused order; malformed/trailing data; wrong message length; missing/wrong Instructions sysvar; missing/wrong/non-adjacent Ed25519 instruction; multiple signatures; bad offsets, cross-instruction offsets and arithmetic overflow.
@@ -475,21 +475,19 @@ Testing plan (no tests run):
 - **F. Atomicity / Anchor:** force each later CPI to fail; assert all earlier transfers and receipt account creation revert; retry is possible only while auth remains valid and receipt absent. Verify no partial state survives.
 - **G. Application / FastAPI and E2E:** pending/final success, dropped tx, RPC outage, wrong/replayed signature/order, concurrent verification, finalized-chain/DB-failed recovery, exactly-one entitlement. E2E uses approved Devnet/mint/program/wallets only.
 
-Anchor tests belong in selected local validator/LiteSVM/Mollusk harness after compatibility pin; FastAPI tests use mocked/fixture RPC; E2E requires approved environment. No tests were run and no program was built.
+Anchor tests run in the local validator harness. As of 2026-11-26, `cargo test` reports 4 passed and 0 failed; the owner-supplied local-validator result reports 26 TypeScript tests passed and 0 failed. FastAPI tests use mocked/fixture RPC and remain unimplemented; E2E requires an approved environment and remains unrun. The program is local-only and has not been deployed.
 
-Detected environment 2026-11-24: WSL2 Linux x86_64, Bash.
+Workspace toolchain verified 2026-11-26: WSL2 Linux x86_64, Bash. Local paths are omitted from this shared document.
 
-| Tool | Version | Path/status |
+| Tool | Version | Status |
 | --- | --- | --- |
-| solana / solana-keygen | 3.1.10 (Agave) | /home/ibrahim/.local/share/solana/install/active_release/bin |
-| Anchor CLI | 1.1.2 | /home/ibrahim/.cargo/bin/anchor |
-| rustc / cargo | 1.100.0 / 1.100.0 | /home/ibrahim/.cargo/bin |
-| rustup active | stable-x86_64-unknown-linux-gnu | default |
-| node / npm | v24.10.0 / 11.6.1 | /home/ibrahim/.nvm/versions/node/v24.10.0/bin |
+| solana / solana-keygen | 3.1.10 (Agave) | Available locally |
+| Anchor CLI | 1.1.2 | Available locally |
+| rustc / cargo | 1.89.0 / 1.89.0 | Pinned by `solana/rust-toolchain.toml` |
+| node / npm | v24.10.0 / 11.6.1 | Available locally |
 | pnpm / bun | unavailable | not on PATH |
-| AVM | attempted read-only version check failed: “Failed to copy avm binary: Read-only file system” | no repair/update |
 
-Compatibility proposal: use Rust edition 2021, as shown in Anchor's official Rust client example; pin anchor-lang and anchor-spl both exactly 1.1.2; use compatible Solana granular crates v3; installed Solana CLI 3.1.10 matches the Anchor 1.1.x release recommendation. Rust host is newer than documented Anchor 1.x MSRV 1.89, but SBF/platform-tools target compatibility remains unverified. Anchor TypeScript client @anchor-lang/core requires legacy web3.js v1 and legacy spl-token; it does not support web3.js v2. Node 24.10 exceeds documented 20.18 minimum. Existing Next app has no wallet packages. Proposed client uses matching Anchor TS client + web3.js v1 after wallet adapter peer review; do not mix v2 objects. No build was run.
+Compatibility proposal: use Rust edition 2021, as shown in Anchor's official Rust client example; pin anchor-lang and anchor-spl both exactly 1.1.2; use compatible Solana granular crates v3; installed Solana CLI 3.1.10 matches the Anchor 1.1.x release recommendation. The pinned Rust 1.89.0 is the documented Anchor 1.x MSRV; SBF/platform-tools target compatibility is locally exercised by the validator build but should remain pinned in CI. Anchor TypeScript client `@anchor-lang/core` requires legacy web3.js v1 and legacy spl-token; it does not support web3.js v2. Node 24.10 exceeds documented 20.18 minimum. Existing Next app has no wallet packages. Proposed client uses matching Anchor TS client + web3.js v1 after wallet adapter peer review; do not mix v2 objects.
 
 Deployment gates: approve product/mint/cluster/price/split/rounding/platform destination/finality/fee payer; approve 462-byte message and cross-language vectors, TTL, Ed25519 builder/parser and sysvar API, token support, program ID, authorities/upgrade policy, rent/privacy and DB recovery. Local test first; reviewed Devnet only; independently verify deployed program/config. Mainnet requires separate approval/audit.
 

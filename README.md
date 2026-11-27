@@ -13,7 +13,7 @@
   </p>
 </div>
 
-> **Project status:** Working local prototype, not a production or paid marketplace. Public character listings and AI story rehearsal are implemented; wallet authentication, Solana checkout and creator payouts are not. The banner above is an illustration of the flow, not an app screenshot.
+> **Project status:** Local prototype, not a production or paid marketplace. The Anchor program is implemented and its local validator suite has 26 passing tests. FastAPI/Next.js payment integration is in progress; no program or payment flow is deployed. Wallet authentication and checkout are not available. The banner above is an illustration of the flow, not an app screenshot.
 
 ---
 
@@ -198,7 +198,9 @@ Echoloom_marketplace/
 ├── tests/mvp/                 # Backend and integration tests
 ├── alembic/                   # Database migrations
 ├── demo/                      # Recorded product walkthrough
+├── solana/                    # Anchor program and local validator suite
 ├── docs/                      # Architecture, provenance and contracts
+├── AGENTS.md                  # Repository instructions for contributors and agents
 └── .env.example               # Configuration template
 ```
 
@@ -219,6 +221,24 @@ npm run build
 
 Playwright tests cover marketplace publishing, casting, character editing, story rehearsal, navigation and shared mobile-frame geometry. CI provisions a temporary Python test server, a Chromium browser and **fake AI providers**, so normal automated checks do not incur model usage fees. See [.github/workflows/ci.yml](.github/workflows/ci.yml) for the reproducible workflow.
 
+## Solana program workspace
+
+The Anchor program lives in [`solana/`](solana/). It authorizes classic SPL token purchases and writes receipts; it does not provide the marketplace API, wallet binding, scene entitlements, or checkout UI. The payment integration is in progress, and nothing is deployed.
+
+Run the local build and checks from the workspace:
+
+```bash
+cd solana
+./scripts/build-local.sh
+export ECHOOLOOM_BOOTSTRAP_AUTHORITY="$(solana-keygen pubkey .local/bootstrap-authority.json)"
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+./scripts/test-localnet.sh
+```
+
+The owner-supplied local validator result reports 26 passing TypeScript tests. The Rust `cargo test` run performed for this audit passed 4 tests (including Anchor's generated `test_id`); the three explicit Rust `#[test]` functions are supplemented by that generated test. The suite uses disposable local accounts and does not contact Devnet or Mainnet. Toolchain requirements and test details are in [`solana/README.md`](solana/README.md). Repository-specific contributor and agent instructions are in [`AGENTS.md`](AGENTS.md).
+
 ## What's next
 
 The product vision includes **creator compensation for stories that use published characters**, but the payment layer is not live.
@@ -230,7 +250,8 @@ The product vision includes **creator compensation for stories that use publishe
 | Scene editing, branching and saved results | Implemented in local prototype |
 | Server-enforced 40-sentence preview | Implemented in local prototype |
 | Wallet-based sign-in and public multi-user security | Planned |
-| Solana checkout, receipt verification and paid access | Planned |
+| Anchor program | Implemented and tested locally (26 validator tests) |
+| Solana checkout, receipt verification and paid access | Integration in progress; not deployed |
 | Creator/platform on-chain revenue splits | Proposed; not implemented |
 | Production job queue, operations and licensing review | Required before launch |
 

@@ -1,10 +1,10 @@
 # FastAPI to Solana implementation handoff
 
-This is the integration contract for a future FastAPI task. No payment endpoints, Python models, migrations, wallet UI, or paid entitlement logic are implemented in this change.
+This is the integration contract for the FastAPI payments backend. The backend now implements server-verified wallet binding, quotes, typed transaction preparation plans, order verification, reconciliation, and paid sentence entitlements. The browser wallet UI remains a later phase. Payments remain disabled unless the Devnet settings and signer are configured; this is not a deployment statement.
 
 ## Program and PDA addresses
 
-- Local program ID: `EvA16sfyymuYQa7NffWUuZ4ehZvj2MVMGZAPeGdKMnct`.
+- Checked-in local program ID: `2GKAJH8MWn8qZXB966AGDmbmZztKy5wjRVzLpPuQLjeu`. A fresh local `anchor keys sync` may generate a different ID per machine; keep `declare_id!`, `Anchor.toml`, IDL, and local client settings synchronized. This is not a deployment ID.
 - Generated IDL: [`../../solana/idl/echoloom_marketplace.json`](../../solana/idl/echoloom_marketplace.json). This address is local-only and is not a production deployment approval.
 - Config PDA: `find_program_address([utf8("marketplace_config")], program_id)`.
 - Receipt PDA: `find_program_address([utf8("purchase_receipt"), order_reference_hash_32_bytes], program_id)`.
@@ -83,10 +83,16 @@ The precompile performs cryptographic verification. The Anchor program checks th
 1. FastAPI binds the buyer wallet only after a one-time domain-bound wallet challenge is signed and verified. Creator payout wallets use a separate signed verification flow.
 2. Create an immutable quote/order and payout snapshot. Keep exact amount, mint, decimals, recipients, order UUID, expiry, config version, authorization signer key version, and signed-message hash.
 3. Derive product/order hashes and the Config/Receipt PDAs. Verify the RPC endpoint genesis/cluster against configured deployment metadata before preparing a transaction.
-4. Use classic SPL Token only: `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`. Create recipient ATAs idempotently before the Ed25519 instruction if absent. Use the configured mint's live decimals; do not assume USDC or six decimals in production.
-5. Add the Ed25519 instruction, then `purchase` with buyer source and fixed recipient slots. Buyer signs the transaction. The Buyer pays receipt rent and authorizes token spending; there is no vault or custody.
+4. Use classic SPL Token only: `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`. This Phase C Devnet configuration requires six decimals and checks the configured mint's live decimals before quoting and preparing. Create missing ATAs idempotently in a separate setup transaction before the Ed25519 instruction.
+5. The backend uses a small typed adapter over the existing `httpx` JSON-RPC dependency and returns a typed instruction plan; it does not add a Python Solana SDK dependency. The wallet client serializes and signs the transaction. Add the Ed25519 instruction, then `purchase` with buyer source and fixed recipient slots. The Buyer pays receipt rent and authorizes token spending; there is no vault or custody.
 6. Submit and retain the signature/order association. A failed transaction may still charge SOL fees but must not charge token payouts or create the receipt.
-7. Keep the order pending until the product-approved finality threshold is reached. The finality policy is still pending; do not grant access based only on a wallet return value or client status.
+7. The configured default is `finalized`: keep the order pending until finalized transaction and receipt verification complete. `confirmed` is an explicit lower-finality settings override with reorganization risk. Do not grant access based only on a wallet return value or client status.
+
+## Expiry, size and recipient limits (added 2026-11-26)
+
+- Authorization expiry must satisfy `now < expires_at <= now + 1800` on the cluster clock at execution time. Sign `expires_at` equal to the Quote expiry (15 minutes) and keep the backend clock synchronized; the cap was raised from 900 so a 900-second Quote no longer sits exactly on the limit.
+- The buyer must not appear in the payout lines. The platform treasury in `MarketplaceConfig` is not enforced by `purchase`; the backend must include the platform line itself.
+- Size estimates for a legacy transaction (buyer as only signer): about 1152 bytes with three distinct recipients and existing ATAs, about 1204 with compute-budget instructions, about 1226 with one ATA created in the same transaction and about 1310 with three. The limit is 1232. Create missing recipient ATAs in a separate earlier transaction, or use a versioned transaction with an address lookup table.
 
 ## Receipt parsing and RPC verification
 
@@ -123,14 +129,14 @@ The receipt is permanent and public. It includes no names, emails, scene content
 
 Expect rejection for wrong bootstrap/admin/pause signer; malformed or wrong Ed25519 instruction; cross-instruction offsets; CPI purchase; pause or stale config version; wrong program/config/buyer/mint/token program; expired/overlong authorization; zero/invalid nonce/hash; bad receipt PDA or replay; wrong source authority/mint; noncanonical or frozen/missing recipient ATA; unsupported Token-2022; unsorted/duplicate/self recipient; zero payout; total mismatch/overflow; insufficient buyer balance; and any failed `TransferChecked` CPI.
 
-## Future FastAPI responsibilities
+## Implemented FastAPI responsibilities
 
 - Wallet challenge creation, nonce expiry/single-use checks, Buyer Wallet Binding, and separate Creator Payout Wallet Verification.
 - Explicit creator monetization eligibility. New immutable `ListingRevision` snapshots must contain verified payout wallets; never rewrite historical revisions.
 - Payment Quotes/Orders, immutable listing/revision/payout snapshots, idempotency, backend authorization signing/key custody and rotation, order status, rate limits, and audit trails.
 - Independent RPC/genesis, transaction error, payer, mint, exact transfer, receipt, finality, and replay verification.
 - Idempotent Payment-to-Entitlement mapping, chain-success/database-failure recovery, and reconciliation.
-- Integration with Scene Access only after a paid product and entitlement rule are separately approved. Preserve the existing 40 generated sentence free allowance for every non-demo Scene and cast type until then.
+- Scene Access grants exactly 40 cumulative additional sentences per verified paid order, preserving the existing 40 generated-sentence free allowance for every non-demo Scene and the demo-scene exemption. Quote expiry does not expire an earned grant.
 
 ## Required integration tests
 
